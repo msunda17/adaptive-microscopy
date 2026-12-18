@@ -850,3 +850,43 @@ The long-term vision is a closed-loop scientific discovery system capable of pro
 ---
 
 **Developed for the FusionScope Hackathon — Find It, Measure It.**
+
+---
+
+## How to run
+
+[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/msunda17/adaptive-microscopy/blob/main/adaptive_phy_llm_microscopy.ipynb)
+
+One notebook, `adaptive_phy_llm_microscopy.ipynb`, runs both routes on one sample at a time:
+
+- **Route 1, physics-based rules** (`support/qd_workflow/`): frames from the SE and BSD survey, the contrast behind each (shape, composition or both), a tool (AFM, EDS or FIRE) and a written prediction, from rules of physics and simple statistics.
+- **Route 2, Gemini planner** (`support/qd_workflow/route2_llm.py`, `route2.py`): the same frames, ranked by Gemini with literature from Valency MCP, each with a tool and a written prediction.
+- **One check for both:** predictions are written before any AFM, EDS or FIRE map is read; the same verdict rules grade both routes, side by side (`results/routes_comparison_<sample>.csv`).
+
+### Layout
+```
+adaptive_phy_llm_microscopy.ipynb   the notebook: run this
+support/
+  qd_workflow/                      code for both routes and the check
+  tools/                            helper that rebuilt route 2 from the original LLM notebook
+  requirements.txt
+```
+Run the notebook from the repository's top folder; results go to `results/`.
+
+### In Colab (opened from this repository)
+1. Open the notebook with the badge above.
+2. Add `GEMINI_API_KEY` and `VALENCY_TOKEN` in Colab Secrets (key icon on the left) and switch on notebook access for both.
+3. In the **Setup** form: `DATA_DRIVE_ID` already holds the challenge data ZIP's Drive file ID. Pick the sample and route.
+4. **Runtime › Run all.** The Setup cell clones this repository for the code, downloads and unpacks the data, and installs what route 2 needs. The last cell downloads route 2's saved answers.
+
+The repository must be public for Colab to clone it. Otherwise tick `MOUNT_DRIVE` and point `REPO` at a copy in your Drive.
+
+### On your own computer
+```
+pip install -r support/requirements.txt "mcp>=1.29,<2" "google-genai>=1,<3" "httpx>=0.28,<1"
+QD_DATA=/path/to/unpacked/data QD_SAMPLE="Brass" QD_ROUTE=both jupyter lab adaptive_phy_llm_microscopy.ipynb
+```
+Samples: `Brass`, `Polymer, fine area`, `Wire, 60 µm`. Keys come from the environment (`GEMINI_API_KEY`, `VALENCY_TOKEN`). Without a key, route 2 uses its saved replies (`results/route2_report_<sample>.json`) or its own local rule.
+
+### Data
+The FusionScope challenge data is an internal review package. The data, results and route 2's saved replies are never committed; the notebook only holds the data's Drive download ID (see `.gitignore`). Survey images go to Gemini only if `SEND_IMAGES` is switched on, which needs Quantum Design's agreement.

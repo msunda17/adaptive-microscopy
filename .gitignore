@@ -1,0 +1,20 @@
+# the challenge data is an internal review package: never commit it
+data/
+*.tif
+*.npy
+*.fsexp
+*_executed.ipynb
+results/
+__pycache__/
+.ipynb_checkpoints/
+# outputs and anything made from the internal FusionScope data
+results/
+route2_cache.json
+**/route2_cache.json
+route2_outputs*
+survey_evidence.csv
+measurement_map.csv
+survey_and_recommendations.html
+roi_results/
+*.zip
+qd_data/
