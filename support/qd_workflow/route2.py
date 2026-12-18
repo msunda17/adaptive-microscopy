@@ -2,9 +2,13 @@
 prediction and a rank for each; the answer comes back in the same shape as route 1's plan, so W.check grades both alike.
 Order of sources for route 2's answer: a live Gemini reply (needs GEMINI_API_KEY), else the saved report from an earlier
 live run, else the planner's own local rule (the fallback in its run_roi, which writes no prediction)."""
-import copy, json
+import copy, html, json
 from pathlib import Path
 import numpy as np, pandas as pd
+try:
+    from IPython.display import HTML, display
+except ImportError:
+    HTML = str; display = print
 import route2_llm as R2
 import report as RP
 
@@ -41,7 +45,10 @@ async def choose(P, sample, survey, tag, client=None, folder="results"):
     if client is not None:
         R2.GOAL = R2.GOAL.rstrip() + NOTE; R2.PREDICTIONS.clear()
         rep = await R2.funnel(res, client)
-        out = {"source": "Gemini " + R2.MODEL, "status": rep.get("status", []), "papers": {k: {f: p.get(f) for f in ("title", "doi", "url")} for k, p in rep.get("papers", {}).items()},
+        out = {"source": "Gemini " + R2.MODEL, "status": rep.get("status", []),
+               "search_log": rep.get("search_log", []),
+               "papers": {k: {f: p.get(f) for f in ("title", "doi", "url", "year", "id", "abstract")} for k, p in rep.get("papers", {}).items()},
+               "reviews": rep.get("reviews", []),
                "choices": {str(d["target"]).split(" Area ")[-1]: dict(action=d["action"], prediction=R2.PREDICTIONS.get(d["target"], "none"), rank=d.get("rank"), why=d.get("why"), test=d.get("test"), then=d.get("then"), key=d.get("key"))
                            for d in rep.get("decisions", [])}}
         if out["choices"]:
@@ -66,6 +73,116 @@ def apply(P, ch):
         r2.update(tools=[a] if a in ("AFM", "EDS", "FIRE") else ["wait"], pred={tool: sign} if tool == a else {}, reason=c.get("why") or "", route2_action=a, route2_rank=c.get("rank"), first="")
         frames.append(r2)
     P2["frames"] = frames; return P2
+
+def _paper_url(p):
+    """Best clickable URL for a paper dict (explicit URL, or DOI resolver)."""
+    url = str((p or {}).get("url") or "").strip()
+    if url.startswith(("http://", "https://")): return url
+    doi = str((p or {}).get("doi") or "").strip()
+    if doi:
+        doi = doi.removeprefix("https://doi.org/").removeprefix("http://doi.org/").removeprefix("doi:").strip()
+        return "https://doi.org/" + doi
+    return ""
+
+def _cite_html(key, papers, short=False):
+    """Clickable citation HTML for a paper key, or '—' when no paper was cited."""
+    key = str(key or "").strip()
+    if not key: return "&mdash;"
+    p = (papers or {}).get(key) or {}
+    title = str(p.get("title") or key).strip()
+    label = f"[{key}] " + (title[:55] + "…" if short and len(title) > 55 else title)
+    if not short and p.get("year"): label += f" ({p['year']})"
+    url = _paper_url(p)
+    esc_label = html.escape(label)
+    if url:
+        return f'<a href="{html.escape(url, quote=True)}" target="_blank" rel="noopener noreferrer">{esc_label}</a>'
+    return esc_label
+
+def render_choices_html(ch):
+    """HTML ranking table with cited source links plus expandable literature review excerpts and full abstracts."""
+    papers = ch.get("papers") or {}
+    reviews = ch.get("reviews") or []
+    reviews_by_target = {}
+    for r in reviews:
+        lbl = str(r.get("target") or "").split(" Area ")[-1]
+        reviews_by_target.setdefault(lbl, []).append(r)
+    rows = sorted((ch.get("choices") or {}).items(), key=lambda kv: (kv[1].get("rank") is None, kv[1].get("rank") or 999))
+    tr = []
+    for frame, v in rows:
+        key = str(v.get("key") or "").strip()
+        if key:
+            cite = _cite_html(key, papers, short=True)
+        elif reviews_by_target.get(str(frame)):
+            cite = "<br>".join(_cite_html(r.get("key"), papers, short=True) for r in reviews_by_target[str(frame)])
+            cite = f'<span style="opacity:.75;font-size:.9em">related: </span>{cite}'
+        else:
+            cite = "&mdash;"
+        tr.append(
+            "<tr>"
+            f"<td><b>{html.escape(str(frame))}</b></td>"
+            f"<td>{html.escape(str(v.get('rank') or ''))}</td>"
+            f"<td>{html.escape(str(v.get('action') or ''))}</td>"
+            f"<td>{html.escape(str(v.get('prediction') or ''))}</td>"
+            f"<td>{html.escape(str(v.get('why') or ''))}</td>"
+            f"<td>{cite}</td>"
+            "</tr>"
+        )
+    parts = [
+        '<div style="font-family:system-ui,-apple-system,sans-serif;font-size:13px;line-height:1.45">',
+        '<table style="border-collapse:collapse;width:100%;text-align:left;margin:6px 0 12px 0">',
+        '<thead><tr style="border-bottom:2px solid #888">'
+        '<th style="padding:4px 8px">frame</th>'
+        '<th style="padding:4px 8px">rank</th>'
+        '<th style="padding:4px 8px">tool</th>'
+        '<th style="padding:4px 8px">prediction</th>'
+        '<th style="padding:4px 8px">why</th>'
+        '<th style="padding:4px 8px">source</th>'
+        '</tr></thead><tbody>'
+        + "".join(r.replace("<td>", '<td style="padding:5px 8px;border-bottom:1px solid #ddd;vertical-align:top">') for r in tr)
+        + "</tbody></table>"
+    ]
+    if reviews:
+        parts.append(f'<details open style="margin-top:8px"><summary style="cursor:pointer;font-weight:600">Literature review referred to ({len(reviews)} verified excerpt{"s" if len(reviews) != 1 else ""})</summary><div style="margin-top:6px">')
+        for r in reviews:
+            k = str(r.get("key") or "").strip()
+            p = papers.get(k) or {}
+            url = _paper_url(p)
+            doi = str(p.get("doi") or "").strip()
+            link_html = f' &middot; <a href="{html.escape(url, quote=True)}" target="_blank" rel="noopener noreferrer">Open reference &#8599;</a>' if url else ""
+            doi_html = f' &middot; <span style="opacity:.75">DOI: {html.escape(doi)}</span>' if doi else ""
+            abstract = str(p.get("abstract") or "").strip()
+            parts.append(
+                '<div style="border-left:3px solid #4a90e2;padding:6px 10px;margin:8px 0">'
+                f'<div><b>{_cite_html(k, papers, short=False)}</b>{link_html}{doi_html}</div>'
+                f'<div style="opacity:.8;font-size:12px;margin:2px 0 4px 0">Target: <b>{html.escape(str(r.get("target") or ""))}</b> &middot; Scope: {html.escape(str(r.get("scope") or ""))}</div>'
+                f'<blockquote style="margin:4px 0;padding:4px 8px;border-left:2px solid #bbb;font-style:italic">“{html.escape(str(r.get("excerpt") or ""))}”</blockquote>'
+                f'<div><b>Finding:</b> {html.escape(str(r.get("finding") or ""))}</div>'
+                f'<div><b>Relation:</b> {html.escape(str(r.get("relation") or ""))}</div>'
+                f'<div><b>Comparison:</b> {html.escape(str(r.get("comparison") or ""))}</div>'
+                f'<div><b>Transfer limit:</b> {html.escape(str(r.get("limit") or ""))}</div>'
+                + (f'<details style="margin-top:4px"><summary style="cursor:pointer;font-size:12px">Expand full abstract</summary><p style="margin:4px 0;white-space:pre-wrap;font-size:12px">{html.escape(abstract)}</p></details>' if abstract else "")
+                + '</div>'
+            )
+        parts.append('</div></details>')
+    if papers:
+        unrev = [(k, p) for k, p in papers.items() if not any(str(r.get("key") or "") == k for r in reviews)]
+        if unrev:
+            parts.append(f'<details style="margin-top:6px"><summary style="cursor:pointer">Other cited papers ({len(unrev)})</summary><ul>')
+            for k, p in unrev:
+                abstract = str(p.get("abstract") or "").strip()
+                parts.append(f'<li>{_cite_html(k, papers, short=False)}' + (f'<details><summary style="cursor:pointer;font-size:12px">Expand abstract</summary><p style="font-size:12px;white-space:pre-wrap">{html.escape(abstract)}</p></details>' if abstract else '') + '</li>')
+            parts.append('</ul></details>')
+    elif not reviews:
+        log = ch.get("search_log") or []
+        parts.append('<details style="margin-top:6px"><summary style="cursor:pointer">Literature review (no verified excerpts returned)</summary>'
+                     + (f'<pre style="font-size:12px;white-space:pre-wrap">{html.escape(json.dumps(log, indent=2))}</pre>' if log else '<p style="font-size:12px">No search log recorded.</p>')
+                     + '</details>')
+    parts.append('</div>')
+    return "\n".join(parts)
+
+def display_choices(ch):
+    """Display Route 2's ranking table with clickable source citations and expandable literature review details."""
+    display(HTML(render_choices_html(ch)))
 
 def compare(C1, C2, ch):
     """One row per frame both routes judged: each route's tool, prediction and verdict."""

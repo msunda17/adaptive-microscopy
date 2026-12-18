@@ -95,7 +95,8 @@ def diagnostic(error):
         return label + ' — invalid JSON response'
     if error.__cause__ is not None:
         return label + ' / ' + diagnostic(error.__cause__)
-    return label
+    msg = str(error).strip()
+    return f'{label}: {msg}' if msg else label
 
 def stage(label):
     global research_stage
@@ -117,7 +118,13 @@ def summarize(res):
 
 @asynccontextmanager
 async def connect(token):
+    global httpx, ClientSession, streamable_http_client
     stage('Valency MCP initialization')
+    if getattr(httpx, 'AsyncClient', None) is None or ClientSession is None or streamable_http_client is None:
+        import httpx as _httpx
+        from mcp import ClientSession as _ClientSession
+        from mcp.client.streamable_http import streamable_http_client as _streamable_http_client
+        httpx, ClientSession, streamable_http_client = _httpx, _ClientSession, _streamable_http_client
     if not token.strip():
         raise ValueError('Set VALENCY_TOKEN in Colab Secrets or supply it at runtime.')
     async with httpx.AsyncClient(headers={'Authorization': 'Bearer ' + token.strip()}, follow_redirects=False, timeout=60) as http:
@@ -1288,9 +1295,26 @@ def run_roi(roi, settings, archive=None, client=None, plan='AFM_THEN_EDS', folde
 RANK_PROMPT += ("\nFor prediction, before any measurement, write what the chosen action should show at this target: "
                 "higher or lower than its surroundings for AFM, richer or poorer in the heavier element for EDS, softer for FIRE, none for STOP or Repeat SE.")
 
+def _load_dotenv_secret(name):
+    """Read a key from a local .env file if present. Never printed or saved."""
+    for env_path in (Path('.env'), Path(__file__).resolve().parents[2] / '.env'):
+        if env_path.is_file():
+            for line in env_path.read_text().splitlines():
+                line = line.strip()
+                if line and not line.startswith('#') and '=' in line:
+                    k, val = line.split('=', 1)
+                    if k.strip() == name:
+                        val = val.strip().strip('"').strip("'")
+                        if val:
+                            os.environ[name] = val
+                            return val
+    return None
+
 def get_secret(name):
-    """A key from the environment, else from Colab Secrets. Never printed or saved."""
+    """A key from the environment, local .env, or Colab Secrets. Never printed or saved."""
     v = os.environ.get(name)
+    if not v:
+        v = _load_dotenv_secret(name)
     if not v:
         try:
             from google.colab import userdata; v = userdata.get(name)

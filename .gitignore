@@ -18,3 +18,8 @@ survey_and_recommendations.html
 roi_results/
 *.zip
 qd_data/
+
+# local secrets / API keys
+.env
+.env.local
+QD_challenge/
